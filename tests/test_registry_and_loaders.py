@@ -24,12 +24,14 @@ def test_workflow_catalog_and_registry_are_starter_scoped(starter_settings: Sett
     workflows = workflow_store.list_workflows()
 
     assert {workflow.workflow_id for workflow in workflows} == {
+        "linkedin-referral-outreach",
         "newsletter-identification-gmail",
         "newsletter-identification-gmail-tagging",
         "starter-email-interaction",
     }
     assert {task_kind.kind for task_kind in list_task_kinds()} == {
         "newsletter_identification",
+        "linkedin_referral_outreach",
         "workflow_suggestion",
         "workflow_execution",
     }
@@ -37,6 +39,7 @@ def test_workflow_catalog_and_registry_are_starter_scoped(starter_settings: Sett
         "read_only",
         "mailbox_label_mutation",
         "email_reply",
+        "linkedin_message",
         "slack_post",
     }
 
@@ -44,4 +47,5 @@ def test_workflow_catalog_and_registry_are_starter_scoped(starter_settings: Sett
     assert {entry["workflow_id"] for entry in catalog} == {
         "newsletter-identification-gmail",
         "newsletter-identification-gmail-tagging",
+        "linkedin-referral-outreach",
     }

@@ -9,11 +9,18 @@ from pydantic import BaseModel, Field
 
 from app.control_plane.runner import ControlPlane
 from app.shared.config import Settings
+from app.shared.models import ApprovalStatus
 
 
 class RunWorkflowRequest(BaseModel):
     source_override: str | None = None
     connector_overrides: dict[str, Any] = Field(default_factory=dict)
+
+
+class ApprovalDecisionRequest(BaseModel):
+    approved: bool
+    decided_by: str
+    reason: str | None = None
 
 
 def build_router(settings: Settings, control_plane: ControlPlane | None = None) -> APIRouter:
@@ -43,7 +50,41 @@ def build_router(settings: Settings, control_plane: ControlPlane | None = None) 
     @router.post("/api/workflows/{workflow_id}/authenticate")
     def authenticate_workflow(workflow_id: str) -> dict[str, Any]:
         try:
-            return bound_control_plane.authenticate_gmail(workflow_id=workflow_id)
+            return bound_control_plane.authenticate_workflow(workflow_id=workflow_id)
+        except Exception as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @router.get("/api/providers/{provider_id}/auth-status")
+    def provider_auth_status(provider_id: str) -> dict[str, Any]:
+        try:
+            return bound_control_plane.provider_auth_status(provider_id)
+        except Exception as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @router.post("/api/providers/{provider_id}/authenticate")
+    def authenticate_provider(provider_id: str) -> dict[str, Any]:
+        try:
+            return bound_control_plane.authenticate_provider(provider_id)
+        except Exception as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @router.get("/api/approvals")
+    def approvals(status: str | None = None) -> list[dict[str, Any]]:
+        try:
+            approval_status = ApprovalStatus(status) if status else None
+            return bound_control_plane.list_approvals(status=approval_status)
+        except Exception as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @router.post("/api/approvals/{request_id}")
+    def decide_approval(request_id: str, request: ApprovalDecisionRequest) -> dict[str, Any]:
+        try:
+            return bound_control_plane.decide_approval(
+                request_id=request_id,
+                approved=request.approved,
+                decided_by=request.decided_by,
+                reason=request.reason,
+            )
         except Exception as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
 

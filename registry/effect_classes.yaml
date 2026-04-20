@@ -15,3 +15,7 @@ effect_classes:
     description: Posts a bounded operational Slack message.
     has_external_side_effects: true
     human_review_recommended: true
+  - name: linkedin_message
+    description: Sends a bounded LinkedIn direct message through a browser session.
+    has_external_side_effects: true
+    human_review_recommended: true

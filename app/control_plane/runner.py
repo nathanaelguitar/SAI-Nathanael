@@ -8,10 +8,14 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.approvals.models import ApprovalRequiredError
 from app.approvals.service import ApprovalService
 from app.connectors.gmail import GmailAPIConnector
 from app.connectors.gmail_auth import GmailOAuthAuthenticator
 from app.connectors.gmail_labels import GmailLabelConnector
+from app.connectors.google_sheets_browser import GoogleSheetsBrowserConnector
+from app.connectors.openai_auth import OpenAICodexOAuthAuthenticator
+from app.connectors.linkedin_browser import LinkedInBrowserConnector
 from app.connectors.slack import SlackPostConnector
 from app.control_plane.loaders import PolicyStore, PromptStore, WorkflowStore
 from app.learning.fact_memory import FactMemoryStore, extract_operator_facts, render_fact_context
@@ -28,6 +32,11 @@ from app.workers.newsletter_identifier import NewsletterIdentifierWorker
 from app.workers.newsletter_identifier_models import (
     NewsletterIdentifierResult,
     build_newsletter_artifact,
+)
+from app.workers.linkedin_referral import LinkedInReferralWorker
+from app.workers.linkedin_referral_models import (
+    LinkedInReferralResult,
+    build_linkedin_artifact,
 )
 from app.workers.sai_email_interaction import (
     SaiEmailInteractionWorker,
@@ -74,6 +83,7 @@ class ControlPlane:
         self.fact_memory = FactMemoryStore(settings.fact_memory_database_path)
         self.newsletter_worker = NewsletterIdentifierWorker(settings=settings)
         self.sai_email_worker = SaiEmailInteractionWorker(settings=settings)
+        self.linkedin_worker = LinkedInReferralWorker(settings=settings)
 
     def close(self) -> None:
         flush_langsmith_tracers()
@@ -129,13 +139,72 @@ class ControlPlane:
         events = self.audit_logger.read_events(run_id=run_id)
         return [event.model_dump(mode="json") for event in events]
 
-    def authenticate_gmail(self, workflow_id: str) -> dict[str, Any]:
+    def authenticate_workflow(self, workflow_id: str) -> dict[str, Any]:
         workflow = self.workflow_store.load(f"{workflow_id}.yaml")
         policy = self.policy_store.load(workflow.policy)
-        token_path = GmailOAuthAuthenticator(
-            settings=self.settings, policy=policy
-        ).authenticate_interactively()
-        return {"workflow_id": workflow_id, "token_path": str(token_path)}
+        if workflow.connector == "gmail":
+            token_path = GmailOAuthAuthenticator(
+                settings=self.settings, policy=policy
+            ).authenticate_interactively()
+            return {"workflow_id": workflow_id, "token_path": str(token_path)}
+        if workflow.connector == "linkedin_browser":
+            storage_state_path = LinkedInBrowserConnector(
+                settings=self.settings,
+                policy=policy,
+            ).authenticate_interactively()
+            return {"workflow_id": workflow_id, "storage_state_path": str(storage_state_path)}
+        raise ValueError(f"Authentication is not supported for connector {workflow.connector}.")
+
+    def authenticate_gmail(self, workflow_id: str) -> dict[str, Any]:
+        return self.authenticate_workflow(workflow_id)
+
+    def authenticate_provider(self, provider_id: str) -> dict[str, Any]:
+        normalized = provider_id.strip().lower()
+        if normalized == "openai":
+            authenticator = OpenAICodexOAuthAuthenticator(settings=self.settings)
+            try:
+                token_path = authenticator.import_codex_cli_auth()
+                return {
+                    "provider_id": normalized,
+                    "token_path": str(token_path),
+                    "source": "codex_cli_import",
+                }
+            except OpenAICodexAuthError:
+                token_path = authenticator.authenticate_interactively()
+                return {
+                    "provider_id": normalized,
+                    "token_path": str(token_path),
+                    "source": "browser_oauth",
+                }
+        raise ValueError(f"Authentication is not supported for provider {provider_id}.")
+
+    def provider_auth_status(self, provider_id: str) -> dict[str, Any]:
+        normalized = provider_id.strip().lower()
+        if normalized == "openai":
+            return OpenAICodexOAuthAuthenticator(settings=self.settings).auth_summary()
+        raise ValueError(f"Auth status is not supported for provider {provider_id}.")
+
+    def list_approvals(self, *, status: Any | None = None) -> list[dict[str, Any]]:
+        return [
+            request.model_dump(mode="json")
+            for request in self.approval_service.list_requests(status=status)
+        ]
+
+    def decide_approval(
+        self,
+        *,
+        request_id: str,
+        approved: bool,
+        decided_by: str,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        request = self.approval_service.decide(
+            request_id=request_id,
+            approved=approved,
+            decided_by=decided_by,
+            reason=reason,
+        )
+        return request.model_dump(mode="json")
 
     def run_workflow(
         self,
@@ -169,7 +238,7 @@ class ControlPlane:
             payload={"connector_overrides": connector_overrides or {}},
         )
         self.run_store.update_run_status(run_id, RunStatus.RUNNING)
-        result_model: NewsletterIdentifierResult | SaiEmailInteractionResult
+        result_model: NewsletterIdentifierResult | SaiEmailInteractionResult | LinkedInReferralResult
         try:
             if workflow.worker == "newsletter_identifier":
                 result_model, artifact_path = self._run_newsletter_workflow(
@@ -181,6 +250,14 @@ class ControlPlane:
                 summary = result_model.model_dump(mode="json")
             elif workflow.worker == "starter_email_interaction":
                 result_model, artifact_path = self._run_sai_email_workflow(
+                    run_id=run_id,
+                    workflow=workflow,
+                    policy=policy,
+                    connector_overrides=connector_overrides or {},
+                )
+                summary = result_model.model_dump(mode="json")
+            elif workflow.worker == "linkedin_referral_outreach":
+                result_model, artifact_path = self._run_linkedin_referral_workflow(
                     run_id=run_id,
                     workflow=workflow,
                     policy=policy,
@@ -204,6 +281,29 @@ class ControlPlane:
                 status=RunStatus.COMPLETED.value,
                 summary=summary,
                 artifact_path=artifact_path,
+            )
+        except ApprovalRequiredError as exc:
+            summary = {
+                "approval_request_id": exc.request.request_id,
+                "action": exc.request.action,
+                "reason": exc.request.reason,
+                "status": RunStatus.APPROVAL_REQUIRED.value,
+            }
+            self.run_store.update_run_status(run_id, RunStatus.APPROVAL_REQUIRED, summary=summary)
+            self.audit_logger.append_event(
+                run_id=run_id,
+                workflow_id=workflow.workflow_id,
+                actor="control-plane",
+                component="runner",
+                event_type="run.approval_required",
+                payload=summary,
+            )
+            return WorkflowExecutionResult(
+                run_id=run_id,
+                workflow_id=workflow.workflow_id,
+                status=RunStatus.APPROVAL_REQUIRED.value,
+                summary=summary,
+                artifact_path=None,
             )
         except Exception as exc:
             summary = {"error": str(exc)}
@@ -308,6 +408,126 @@ class ControlPlane:
         )
         artifact_path = self._write_artifact(
             run_id=run_id, payload=artifact.model_dump(mode="json")
+        )
+        return result, artifact_path
+
+    def _run_linkedin_referral_workflow(
+        self,
+        *,
+        run_id: str,
+        workflow: WorkflowDefinition,
+        policy: Any,
+        connector_overrides: dict[str, Any],
+    ) -> tuple[LinkedInReferralResult, str]:
+        connector = LinkedInBrowserConnector(settings=self.settings, policy=policy)
+        sheets_connector = GoogleSheetsBrowserConnector(settings=self.settings, policy=policy)
+        self._enforce_connector_actions(
+            run_id=run_id,
+            workflow_id=workflow.workflow_id,
+            policy=policy,
+            actor="workflow",
+            actions=connector.required_actions(),
+        )
+        target_name_query = str(
+            connector_overrides.get("target_name")
+            or workflow.connector_config.get("target_name")
+            or "Lutz Finger"
+        ).strip()
+        request_context = str(
+            connector_overrides.get("request_context")
+            or workflow.connector_config.get("request_context")
+            or "I am looking for a referral-relevant introduction."
+        ).strip()
+        candidate_keywords_raw = connector_overrides.get(
+            "candidate_keywords",
+            workflow.connector_config.get("candidate_keywords", []),
+        )
+        candidate_keywords = [
+            str(value).strip()
+            for value in candidate_keywords_raw
+            if isinstance(value, (str, int, float)) and str(value).strip()
+        ]
+        preferred_companies_raw = connector_overrides.get(
+            "preferred_companies",
+            workflow.connector_config.get("preferred_companies", []),
+        )
+        preferred_companies = [
+            str(value).strip()
+            for value in preferred_companies_raw
+            if isinstance(value, (str, int, float)) and str(value).strip()
+        ]
+        export_google_sheet = bool(
+            connector_overrides.get(
+                "export_google_sheet",
+                workflow.connector_config.get("export_google_sheet", False),
+            )
+        )
+        if export_google_sheet:
+            self._enforce_connector_actions(
+                run_id=run_id,
+                workflow_id=workflow.workflow_id,
+                policy=policy,
+                actor="workflow",
+                actions=sheets_connector.required_actions(),
+            )
+        chosen_candidate_profile_url = _optional_str(
+            connector_overrides.get("chosen_candidate_profile_url")
+        )
+        send_message = bool(
+            connector_overrides.get(
+                "send_message",
+                workflow.connector_config.get("send_message", False),
+            )
+        )
+        if send_message:
+            if not chosen_candidate_profile_url:
+                raise ValueError(
+                    "chosen_candidate_profile_url is required before requesting LinkedIn outreach send approval."
+                )
+            approval_id = _optional_str(connector_overrides.get("approval_id"))
+            self.approval_service.enforce(
+                run_id=run_id,
+                workflow_id=workflow.workflow_id,
+                policy=policy,
+                action="connector.linkedin.send_message",
+                actor="workflow",
+                reason=f"Send LinkedIn message to {target_name_query}",
+                approval_id=approval_id,
+                metadata={"target_name": target_name_query},
+            )
+        ranking_prompt_doc = self.prompt_store.load(
+            workflow.prompt or "linkedin/rank-candidates.md"
+        )
+        result = self.linkedin_worker.run_referral_outreach(
+            connector=connector,
+            target_name_query=target_name_query,
+            candidate_keywords=candidate_keywords,
+            preferred_companies=preferred_companies,
+            chosen_candidate_profile_url=chosen_candidate_profile_url,
+            request_context=request_context,
+            send_message=send_message,
+            export_google_sheet=export_google_sheet,
+            google_sheets_connector=sheets_connector if export_google_sheet else None,
+            ranking_prompt=ranking_prompt_doc.instructions,
+        )
+        artifact = build_linkedin_artifact(
+            run_id=run_id,
+            workflow_id=workflow.workflow_id,
+            target_name_query=target_name_query,
+            candidate_keywords=candidate_keywords,
+            target_profile=result.target_profile,
+            candidate_profiles=result.candidate_profiles,
+            candidate_reviews=result.candidate_reviews,
+            candidate_summaries=result.candidate_summaries,
+            google_sheet_url=result.google_sheet_url,
+            selected_candidate=result.selected_candidate,
+            selection_required=result.selection_required,
+            message_preview=result.message_preview,
+            message_sent=result.message_sent,
+        )
+        artifact_path = self._write_artifact(
+            run_id=run_id,
+            payload=artifact.model_dump(mode="json"),
         )
         return result, artifact_path
 
@@ -948,3 +1168,10 @@ class ControlPlane:
         path = artifact_dir / "result.json"
         path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
         return str(path)
+
+
+def _optional_str(value: object) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None

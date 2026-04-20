@@ -1,0 +1,21 @@
+policy_id: linkedin_referral_outreach
+version: "1"
+description: Browser-based LinkedIn referral search with approval-gated message send.
+default_mode: deny
+rules:
+  - action: connector.linkedin.authenticate
+    mode: allow
+  - action: connector.linkedin.search_people
+    mode: allow
+  - action: connector.linkedin.read_profile
+    mode: allow
+  - action: connector.linkedin.read_visible_network
+    mode: allow
+  - action: connector.google_sheets.create_sheet
+    mode: allow
+  - action: connector.linkedin.send_message
+    mode: approval_required
+linkedin:
+  allowed_hosts:
+    - www.linkedin.com
+  storage_state_path: logs/linkedin_storage_state.json

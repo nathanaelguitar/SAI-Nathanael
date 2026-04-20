@@ -8,12 +8,15 @@ from typing import Any, cast
 
 from pydantic import BaseModel
 
+from app.connectors.openai_auth import OPENAI_CODEX_BASE_URL, OpenAICodexOAuthAuthenticator
 from app.observability.langsmith import (
     create_langsmith_client,
     langsmith_trace_details,
     langsmith_tracing_context,
 )
 from app.shared.config import Settings
+
+OPENAI_COMPATIBLE_PROVIDERS = {"openai", "deepinfra", "glm"}
 
 
 @dataclass
@@ -104,7 +107,7 @@ class LangChainStructuredClient:
         )
 
     def _build_structured_runnable(self, *, schema: Any) -> Any:
-        if self.provider == "openai":
+        if self.provider in OPENAI_COMPATIBLE_PROVIDERS:
             return self.chat_model.with_structured_output(
                 schema,
                 method="json_schema",
@@ -113,8 +116,9 @@ class LangChainStructuredClient:
         return self.chat_model.with_structured_output(schema, include_raw=True)
 
     def _build_chat_model(self) -> Any:
-        if self.provider == "openai":
+        if self.provider in OPENAI_COMPATIBLE_PROVIDERS:
             return _build_openai_chat_model(
+                provider=self.provider,
                 settings=self.settings,
                 model=self.model,
                 timeout_seconds=self.timeout_seconds,
@@ -132,6 +136,7 @@ class LangChainStructuredClient:
 
 def _build_openai_chat_model(
     *,
+    provider: str,
     settings: Settings,
     model: str,
     timeout_seconds: int,
@@ -142,20 +147,57 @@ def _build_openai_chat_model(
     except ImportError as exc:  # pragma: no cover
         raise RuntimeError("The langchain-openai package is not installed.") from exc
 
+    if provider == "openai" and settings.openai_auth_mode.strip().lower() == "chatgpt_oauth":
+        authenticator = OpenAICodexOAuthAuthenticator(settings=settings)
+        kwargs = {
+            "model": model,
+            "api_key": authenticator.get_valid_access_token,
+            "base_url": OPENAI_CODEX_BASE_URL,
+            "timeout": timeout_seconds,
+            "temperature": 0,
+            "metadata": {"ls_provider": "openai_codex_oauth", "ls_model_name": model},
+            "default_headers": {
+                "originator": "sai-baseversion",
+                **(
+                    {"ChatGPT-Account-Id": authenticator.get_account_id()}
+                    if authenticator.get_account_id()
+                    else {}
+                ),
+            },
+            "use_responses_api": True,
+        }
+        if max_output_tokens is not None:
+            kwargs["max_tokens"] = max_output_tokens
+        return ChatOpenAI(**kwargs)
+
     if not settings.openai_api_key:
-        raise RuntimeError("OPENAI_API_KEY is required for cloud LangChain model calls.")
+        raise RuntimeError(
+            "A hosted-model API key is required for cloud LangChain model calls. "
+            "Set SAI_OPENAI_API_KEY, DEEPINFRA_API_KEY, or GLM_API_KEY."
+        )
     kwargs: dict[str, Any] = {
         "model": model,
         "api_key": settings.openai_api_key,
         "timeout": timeout_seconds,
         "temperature": 0,
-        "metadata": {"ls_provider": "openai", "ls_model_name": model},
+        "metadata": {"ls_provider": provider, "ls_model_name": model},
     }
-    if settings.openai_base_url:
-        kwargs["base_url"] = settings.openai_base_url
+    base_url = _resolve_openai_compatible_base_url(settings=settings, provider=provider)
+    if base_url:
+        kwargs["base_url"] = base_url
     if max_output_tokens is not None:
         kwargs["max_tokens"] = max_output_tokens
     return ChatOpenAI(**kwargs)
+
+
+def _resolve_openai_compatible_base_url(*, settings: Settings, provider: str) -> str | None:
+    if settings.openai_base_url:
+        return settings.openai_base_url
+    if provider == "deepinfra":
+        return "https://api.deepinfra.com/v1/openai"
+    if provider == "glm":
+        return "https://open.bigmodel.cn/api/paas/v4"
+    return None
 
 
 def _build_ollama_chat_model(

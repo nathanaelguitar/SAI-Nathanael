@@ -89,6 +89,7 @@ class PolicyStore:
                 "rules": metadata.get("rules", []),
                 "redaction": metadata.get("redaction", {}),
                 "gmail": metadata.get("gmail", {}),
+                "linkedin": metadata.get("linkedin", {}),
                 "calendar": metadata.get("calendar", {}),
                 "slack": metadata.get("slack", {}),
                 "web": metadata.get("web", {}),

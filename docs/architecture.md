@@ -16,8 +16,8 @@ feature set to a small starter surface.
    kinds, and effect classes.
 
 3. Connectors
-   Gmail and Slack connectors live in `app/connectors` and stay intentionally
-   narrow.
+   Gmail, Slack, and the LinkedIn browser connector live in `app/connectors`
+   and stay intentionally narrow.
 
 4. Workers
    `app/workers/newsletter_identifier.py` and
@@ -26,9 +26,12 @@ feature set to a small starter surface.
 
 5. LLM runtime
    LangChain backs the structured LLM calls used by the starter tools.
-   `ChatOllama` powers the local classifier path and `ChatOpenAI` powers the
-   cloud classifier and email planner. LangSmith tracing is optional and must
-   be explicitly enabled in configuration.
+   `ChatOllama` powers the optional local classifier path and `ChatOpenAI`
+   powers the hosted classifier and email planner, including OpenAI-compatible
+   endpoints such as DeepInfra or GLM. For OpenAI specifically, the repo now
+   supports both API-key auth and ChatGPT/Codex OAuth with a local stored token
+   path. LangSmith tracing is optional and must be explicitly enabled in
+   configuration.
 
 6. Learning and memory
    `app/learning/email_eval_dataset.py`,
@@ -46,6 +49,7 @@ feature set to a small starter surface.
 - `newsletter-identification-gmail`
 - `newsletter-identification-gmail-tagging`
 - `starter-email-interaction`
+- `linkedin-referral-outreach`
 
 ## Core Principles
 

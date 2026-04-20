@@ -27,18 +27,40 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     max_logged_snippet_chars: int = 160
     max_email_body_chars: int = 4000
+    linkedin_browser_channel: str = "chrome"
+    linkedin_browser_headless: bool = False
+    linkedin_browser_devtools: bool = True
+    linkedin_browser_timeout_seconds: int = 60
 
-    local_llm_enabled: bool = True
+    local_llm_enabled: bool = False
     local_llm_host: str = "http://127.0.0.1:11434"
     local_llm_model: str = "gpt-oss:20b"
     local_llm_timeout_seconds: int = 45
     openai_api_key: str | None = Field(
         default=None,
-        validation_alias=AliasChoices("SAI_OPENAI_API_KEY", "OPENAI_API_KEY"),
+        validation_alias=AliasChoices(
+            "SAI_OPENAI_API_KEY",
+            "OPENAI_API_KEY",
+            "DEEPINFRA_API_KEY",
+            "GLM_API_KEY",
+        ),
     )
     openai_base_url: str | None = Field(
         default=None,
-        validation_alias=AliasChoices("SAI_OPENAI_BASE_URL", "OPENAI_BASE_URL"),
+        validation_alias=AliasChoices(
+            "SAI_OPENAI_BASE_URL",
+            "OPENAI_BASE_URL",
+            "DEEPINFRA_OPENAI_BASE_URL",
+            "GLM_OPENAI_BASE_URL",
+        ),
+    )
+    openai_auth_mode: str = Field(
+        default="api_key",
+        validation_alias=AliasChoices("SAI_OPENAI_AUTH_MODE", "OPENAI_AUTH_MODE"),
+    )
+    openai_model: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("SAI_OPENAI_MODEL", "OPENAI_MODEL"),
     )
     openai_timeout_seconds: int = 45
     langsmith_tracing: bool = Field(
@@ -76,6 +98,15 @@ class Settings(BaseSettings):
     registry_dir: Path = Field(default=REPO_ROOT / "registry")
     config_dir: Path = Field(default=REPO_ROOT / "config")
     logs_dir: Path = Field(default=REPO_ROOT / "logs")
+    linkedin_storage_state_path: Path = Field(
+        default=REPO_ROOT / "logs" / "linkedin_storage_state.json"
+    )
+    linkedin_browser_profile_dir: Path = Field(
+        default=REPO_ROOT / "logs" / "linkedin_chrome_profile"
+    )
+    openai_oauth_token_path: Path = Field(
+        default=REPO_ROOT / "logs" / "openai_oauth.json"
+    )
     artifacts_dir: Path = Field(default=REPO_ROOT / "logs" / "artifacts")
     learning_dir: Path = Field(default=REPO_ROOT / "logs" / "learning")
     audit_log_path: Path = Field(default=REPO_ROOT / "logs" / "audit.jsonl")

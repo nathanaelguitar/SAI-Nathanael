@@ -29,12 +29,18 @@ The starter keeps a few core principles:
    - replies with an answer, a follow-up question, or an approval-backed plan
    - can execute a bounded action only after approval
 
+4. `linkedin-referral-outreach`
+   - opens LinkedIn through a browser session authenticated by the operator
+   - searches for a target profile such as `Lutz Finger`
+   - inspects visible related-person entries to suggest a referral candidate
+   - drafts a LinkedIn message and requires explicit approval before sending it
+
 ## Repo Layout
 
 - `app/control_plane`
   - workflow orchestration, policy enforcement, and run execution
 - `app/connectors`
-  - Gmail and Slack integrations
+  - Gmail, Slack, and LinkedIn browser integrations
 - `app/workers`
   - the newsletter classifier worker and the email interaction worker
 - `app/learning`
@@ -88,9 +94,10 @@ Credential map:
   account is used in this starter.
 - Slack: bot token for controlled posts. No Slack service account concept is
   used here.
-- OpenAI: API key for cloud classification and planning.
+- Hosted LLM: OpenAI, DeepInfra, or GLM API key for cloud classification and planning.
 - LangSmith: optional API key for tracing.
 - Ollama: local model host, no token required by default.
+- LinkedIn: an interactive browser login stored locally as Playwright storage state.
 
 Before you authenticate anything:
 
@@ -169,11 +176,71 @@ Optional Slack settings:
 - `SAI_SLACK_APP_TOKEN` and `SAI_SLACK_SIGNING_SECRET` are not used by the
   current starter because it does not run Slack Events or Socket Mode.
 
-### OpenAI
+### LinkedIn Browser Session
 
-Set `SAI_OPENAI_API_KEY` in `.env` for the cloud classifier and the starter
-email planner. If you are using an OpenAI-compatible endpoint, also set
-`SAI_OPENAI_BASE_URL`.
+The LinkedIn workflow uses Playwright with a stored browser session. It does not
+use an official LinkedIn messaging API.
+
+By default it is configured for a visible Chrome debug session:
+
+- `SAI_LINKEDIN_BROWSER_CHANNEL=chrome`
+- `SAI_LINKEDIN_BROWSER_HEADLESS=false`
+- `SAI_LINKEDIN_BROWSER_DEVTOOLS=true`
+
+1. Install Playwright browsers after dependencies are installed:
+
+```bash
+python3 -m playwright install chromium
+```
+
+2. Authenticate the workflow once:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/workflows/linkedin-referral-outreach/authenticate
+```
+
+3. Log into LinkedIn in the opened browser window. The storage state is saved
+   locally under `logs/linkedin_storage_state.json` by default.
+
+4. Run the workflow in preview mode first, then request a send:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/workflows/linkedin-referral-outreach/run \
+  -H 'Content-Type: application/json' \
+  -d '{"connector_overrides":{"target_name":"Lutz Finger","candidate_keywords":["AI","product"],"send_message":false}}'
+```
+
+If you rerun with `send_message=true`, the workflow returns `approval_required`
+with an `approval_request_id`. Approve it through the API and rerun with that
+approval ID to allow the send step.
+
+### Hosted LLM
+
+The cloud classifier and the starter email planner now run through one
+OpenAI-compatible hosted-model path.
+
+- OpenAI API key mode: set `SAI_OPENAI_AUTH_MODE=api_key` and `SAI_OPENAI_API_KEY`.
+- OpenAI ChatGPT/Codex OAuth mode: set `SAI_OPENAI_AUTH_MODE=chatgpt_oauth`,
+  then authenticate once with:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/providers/openai/authenticate
+```
+
+  That browser flow stores refreshable OAuth credentials locally at
+  `logs/openai_oauth.json` by default and routes LangChain `ChatOpenAI`
+  requests to `https://chatgpt.com/backend-api/codex/responses`.
+- Optional: set `SAI_OPENAI_MODEL` to override the hosted model used by all
+  OpenAI-compatible tools if you want to target a Codex API model instead of
+  the checked-in default.
+- DeepInfra: set `DEEPINFRA_API_KEY` and either set
+  `SAI_OPENAI_BASE_URL=https://api.deepinfra.com/v1/openai` or change the
+  workflow tool `provider` to `deepinfra`.
+- GLM: set `GLM_API_KEY` and either set `SAI_OPENAI_BASE_URL` to your GLM
+  OpenAI-compatible endpoint or change the workflow tool `provider` to `glm`.
+
+This repo does not support scraping ChatGPT web cookies as a model credential.
+For hosted GPT or Codex models, use either an API key or the explicit ChatGPT/Codex OAuth flow above.
 
 ### LangSmith
 
@@ -187,19 +254,33 @@ LangSmith is optional.
 
 ### Local Ollama
 
-If you want the local classifier path, run Ollama locally and make sure
-`SAI_LOCAL_LLM_HOST` and `SAI_LOCAL_LLM_MODEL` match your local setup.
+The local Ollama classifier path is disabled by default in the starter workflows.
+If you want it later, set `enabled: true` on the `local_llm_classifier` tool in
+the newsletter workflows and make sure `SAI_LOCAL_LLM_HOST` and
+`SAI_LOCAL_LLM_MODEL` match your local setup.
 
 ## LangChain And LangSmith
 
 The starter now uses LangChain for structured LLM calls:
 
-- `ChatOllama` for the local classifier path
-- `ChatOpenAI` for cloud classification and email planning
+- `ChatOllama` for the optional local classifier path
+- `ChatOpenAI` for hosted cloud classification and email planning, including
+  OpenAI-compatible endpoints
 
 LangSmith tracing is opt-in and disabled by default. When enabled, model prompts,
 inputs, and outputs may be sent to LangSmith for debugging and observability.
 Configure it with the optional `SAI_LANGSMITH_*` settings in `.env.example`.
+
+## Approval API
+
+Approval-backed workflows now expose approval requests directly:
+
+```bash
+curl http://127.0.0.1:8000/api/approvals
+curl -X POST http://127.0.0.1:8000/api/approvals/<request_id> \
+  -H 'Content-Type: application/json' \
+  -d '{"approved":true,"decided_by":"you@example.com","reason":"approved"}'
+```
 
 ## Design Notes
 

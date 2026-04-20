@@ -11,3 +11,7 @@ task_kinds:
     description: Execute an already approved starter workflow plan.
     typical_sources: [approved_email_reply]
     closure_states: [completed, failed]
+  - kind: linkedin_referral_outreach
+    description: Find a LinkedIn referral path and send an approval-gated outreach message.
+    typical_sources: [manual_workflow_run]
+    closure_states: [approval_required, completed, failed]

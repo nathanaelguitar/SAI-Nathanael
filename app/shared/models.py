@@ -72,6 +72,7 @@ class PolicyDocument(BaseModel):
     rules: list[PolicyRule] = Field(default_factory=list)
     redaction: dict[str, Any] = Field(default_factory=dict)
     gmail: dict[str, Any] = Field(default_factory=dict)
+    linkedin: dict[str, Any] = Field(default_factory=dict)
     calendar: dict[str, Any] = Field(default_factory=dict)
     slack: dict[str, Any] = Field(default_factory=dict)
     web: dict[str, Any] = Field(default_factory=dict)

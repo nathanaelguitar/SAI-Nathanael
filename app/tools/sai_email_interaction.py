@@ -10,6 +10,7 @@ from app.shared.config import Settings
 from app.shared.models import PromptDocument, WorkflowToolDefinition
 from app.tools.langchain_client import (
     LangChainStructuredClient,
+    OPENAI_COMPATIBLE_PROVIDERS,
     StructuredLLMResponse,
     llm_exception_details,
 )
@@ -31,7 +32,7 @@ class SaiEmailGenericPlannerTool:
         self.prompt = prompt
         self.settings = settings
         self.provider = (tool_definition.provider or "openai").strip().lower()
-        self.model = tool_definition.model or "gpt-5.2"
+        self.model = _resolve_model(tool_definition=tool_definition, settings=settings)
         self.timeout_seconds = _resolve_timeout_seconds(tool_definition, settings)
         self.max_output_tokens = _resolve_max_output_tokens(tool_definition)
 
@@ -105,16 +106,21 @@ class SaiEmailGenericPlannerTool:
     def _client(self) -> LangChainStructuredClient | _MockPlannerClient:
         if self.provider == "mock":
             return _MockPlannerClient()
+        if self.provider not in OPENAI_COMPATIBLE_PROVIDERS:
+            raise RuntimeError(f"Unsupported planner provider: {self.provider}")
         if not self.settings.openai_api_key:
-            raise RuntimeError("OPENAI_API_KEY is required for starter email planning.")
+            raise RuntimeError(
+                "A hosted-model API key is required for starter email planning. "
+                "Set SAI_OPENAI_API_KEY, DEEPINFRA_API_KEY, or GLM_API_KEY."
+            )
         return LangChainStructuredClient(
-            provider="openai",
+            provider=self.provider,
             model=self.model,
             settings=self.settings,
             timeout_seconds=self.timeout_seconds,
             max_output_tokens=self.max_output_tokens,
             run_name=self.tool_definition.tool_id,
-            run_tags=[self.tool_definition.kind, "provider:openai"],
+            run_tags=[self.tool_definition.kind, f"provider:{self.provider}"],
             run_metadata={
                 "tool_id": self.tool_definition.tool_id,
                 "tool_kind": self.tool_definition.kind,
@@ -186,6 +192,13 @@ def _resolve_max_output_tokens(tool_definition: WorkflowToolDefinition) -> int:
         return max(200, int(raw_value))
     except (TypeError, ValueError):
         return 700
+
+
+def _resolve_model(*, tool_definition: WorkflowToolDefinition, settings: Settings) -> str:
+    provider = (tool_definition.provider or "openai").strip().lower()
+    if provider in OPENAI_COMPATIBLE_PROVIDERS and settings.openai_model:
+        return settings.openai_model
+    return tool_definition.model or "gpt-5.2"
 
 
 class _MockPlannerClient:

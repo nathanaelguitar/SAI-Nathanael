@@ -1,0 +1,42 @@
+workflow_id: linkedin-referral-outreach
+version: "1"
+description: Search LinkedIn in the browser, identify a visible referral candidate, and send an approval-gated message.
+worker: linkedin_referral_outreach
+connector: linkedin_browser
+prompt: linkedin/rank-candidates.md
+connector_config:
+  target_name: Lutz Finger
+  preferred_companies:
+    - Google
+    - Meta
+    - Amazon
+    - Apple
+    - Microsoft
+    - OpenAI
+    - McKinsey
+    - Bain
+    - BCG
+    - Goldman Sachs
+    - JPMorgan
+    - Morgan Stanley
+  candidate_keywords:
+    - ai
+    - machine learning
+    - ml
+    - data science
+    - ai architect
+    - automation
+    - consultant
+    - manager
+    - director
+    - lead
+  request_context: I am exploring strong career paths at elite companies, especially in AI, product, strategy, operations, or adjacent business functions, so I would appreciate an introduction to someone at a top-tier company who might be relevant.
+  export_google_sheet: false
+  send_message: false
+policy: linkedin_referral_outreach.yaml
+tags:
+  - starter
+  - linkedin
+  - browser
+  - approval
+tools: []

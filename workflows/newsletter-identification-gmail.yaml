@@ -19,6 +19,7 @@ tools:
     prompt: email/keyword-classify.md
   - tool_id: local_llm_classifier
     kind: local_llm_classifier
+    enabled: false
     prompt: email/llm-classify-local.md
     provider: ollama
   - tool_id: cloud_llm_classifier
